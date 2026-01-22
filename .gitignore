@@ -1,0 +1,9 @@
+# System files
+.DS_Store
+
+# MQTT credentials
+config.js
+
+# Sublime Text
+*.sublime-project
+*.sublime-workspace

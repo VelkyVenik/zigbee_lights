@@ -1,0 +1,1187 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Ovládání Světel</title>
+
+  <!-- MQTT.js library loaded via CDN -->
+  <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+  <!-- MQTT configuration (credentials) -->
+  <script src="config.js"></script>
+
+  <style>
+    /* ----- General styles ----- */
+    body {
+      margin: 0;
+      background-color: #2c2c2c;
+      color: #ddd;
+      font-family: sans-serif;
+    }
+    /* ----- Top bar ----- */
+    .top-bar {
+      display: flex;
+      gap: 15px;
+      align-items: center;
+      padding: 5px 10px;
+      background-color: #444;
+      flex-wrap: wrap;
+    }
+    .device-link {
+      cursor: pointer;
+      color: #fff;
+      text-decoration: none;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .device-link:hover {
+      color: #ff0;
+    }
+    .device-link.active {
+      color: #2196F3;
+      font-weight: bold;
+    }
+    .color-preview {
+      width: 15px;
+      height: 15px;
+      border: 1px solid #999;
+      display: inline-block;
+      vertical-align: middle;
+      /* Cursor style for better UX */
+      cursor: default;
+    }
+
+    /* ----- Main content container ----- */
+    .container {
+      max-width: 480px;
+      margin: 0 auto;
+      padding: 15px;
+      box-sizing: border-box;
+    }
+    .row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 10px;
+      flex-wrap: wrap;
+    }
+    h1 {
+      font-size: 1.2rem;
+      margin: 0 0 10px 0;
+      text-align: center;
+    }
+
+    /* On/off toggle switch */
+    .switch {
+      position: relative;
+      display: inline-block;
+      width: 60px;
+      height: 34px;
+      vertical-align: middle;
+    }
+    .switch input {
+      opacity: 0;
+      width: 0;
+      height: 0;
+    }
+    .slider {
+      position: absolute;
+      cursor: pointer;
+      top: 0; left: 0; right: 0; bottom: 0;
+      background-color: #ccc;
+      transition: .4s;
+      border-radius: 34px;
+    }
+    .slider:before {
+      position: absolute;
+      content: "";
+      height: 26px; width: 26px;
+      left: 4px; bottom: 4px;
+      background-color: white;
+      transition: .4s;
+      border-radius: 50%;
+    }
+    input:checked + .slider {
+      background-color: #2196F3;
+    }
+    input:checked + .slider:before {
+      transform: translateX(26px);
+    }
+
+    /* Brightness slider */
+    input[type="range"] {
+      width: 100%;
+      margin: 5px 0;
+    }
+
+    /* Color temperature slider */
+    .color-temp-slider {
+      -webkit-appearance: none;
+      height: 8px;
+      border-radius: 4px;
+      background: linear-gradient(to right, #aaccff 0%, #ffffff 50%, #ffaa00 100%);
+    }
+    .color-temp-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      background: #fff;
+      border: 2px solid #555;
+      cursor: pointer;
+    }
+    .color-temp-slider::-moz-range-thumb {
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      background: #fff;
+      border: 2px solid #555;
+      cursor: pointer;
+    }
+
+    /* Loading indicator */
+    .loading-indicator {
+      text-align: center;
+      padding: 20px;
+      color: #888;
+      font-style: italic;
+    }
+    .loading-indicator.hidden {
+      display: none;
+    }
+
+    /* Control sections */
+    .control-section {
+      transition: opacity 0.3s ease;
+    }
+
+    /* Color palette */
+    .color-palette-section {
+      margin: 15px 0;
+    }
+    .color-palette-section h3 {
+      font-size: 0.9rem;
+      margin: 0 0 8px 0;
+      color: #aaa;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+    .color-palette {
+      display: grid;
+      grid-template-columns: repeat(12, 1fr);
+      gap: 6px;
+      margin-bottom: 10px;
+    }
+    .color-swatch {
+      aspect-ratio: 1;
+      border-radius: 6px;
+      border: 2px solid #555;
+      cursor: pointer;
+      transition: all 0.2s;
+      box-sizing: border-box;
+    }
+    .color-swatch:hover {
+      border-color: #2196F3;
+      transform: scale(1.15);
+      box-shadow: 0 0 12px rgba(33, 150, 243, 0.6);
+      z-index: 10;
+    }
+    .color-swatch:active {
+      transform: scale(1.05);
+    }
+
+    /* Responsive color palette */
+    @media (max-width: 400px) {
+      .color-palette {
+        grid-template-columns: repeat(8, 1fr);
+      }
+    }
+
+    #status {
+      font-weight: bold;
+      text-align: center;
+    }
+
+    #deviceColor {
+      margin: 0;
+    }
+
+    label {
+      color: #ddd;
+    }
+
+    /* Large color preview square (in status section) */
+    .color-preview-large {
+      display: inline-block;
+      width: 34px;
+      height: 34px;
+      margin-left: 8px;
+      vertical-align: middle;
+      border: 1px solid #999;
+    }
+
+    /* Responsive styles for smaller displays (up to 400px width) */
+    @media (max-width: 400px) {
+      h1 {
+        font-size: 1rem;
+      }
+      .swatch {
+        width: calc(33.3% - 10px);
+      }
+    }
+
+    /* Notification system */
+    .notification {
+      position: fixed;
+      top: 20px;
+      right: 20px;
+      padding: 12px 20px;
+      background: #444;
+      color: white;
+      border-radius: 4px;
+      z-index: 1000;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+      animation: slideIn 0.3s ease-out;
+      max-width: 300px;
+    }
+    .notification-error {
+      background: #d32f2f;
+    }
+    .notification-success {
+      background: #388e3c;
+    }
+    .notification-info {
+      background: #1976d2;
+    }
+    .notification.fade-out {
+      animation: fadeOut 0.3s ease-out forwards;
+    }
+    @keyframes slideIn {
+      from {
+        transform: translateX(400px);
+        opacity: 0;
+      }
+      to {
+        transform: translateX(0);
+        opacity: 1;
+      }
+    }
+    @keyframes fadeOut {
+      to {
+        opacity: 0;
+        transform: translateX(400px);
+      }
+    }
+
+    /* Swatch active state during long-press */
+    .swatch.saving {
+      border-color: #2196F3;
+      border-width: 3px;
+      box-shadow: 0 0 10px rgba(33, 150, 243, 0.5);
+    }
+
+    /* Scene section */
+    .scene-section {
+      margin: 15px 0;
+    }
+    .scene-section h3 {
+      font-size: 0.9rem;
+      margin: 0 0 8px 0;
+      color: #aaa;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+    .scene-buttons {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+    }
+    .scene-btn {
+      padding: 12px 8px;
+      background: linear-gradient(135deg, #444 0%, #383838 100%);
+      border: 2px solid #555;
+      border-radius: 8px;
+      color: #fff;
+      cursor: pointer;
+      font-size: 0.85rem;
+      transition: all 0.2s;
+      text-align: center;
+      user-select: none;
+      -webkit-user-select: none;
+      position: relative;
+      overflow: hidden;
+    }
+    .scene-btn:hover {
+      background: linear-gradient(135deg, #555 0%, #484848 100%);
+      border-color: #2196F3;
+      transform: translateY(-2px);
+      box-shadow: 0 4px 8px rgba(0, 0, 0, 0.3);
+    }
+    .scene-btn:active {
+      transform: translateY(0);
+    }
+    .scene-btn.storing {
+      border-color: #2196F3;
+      border-width: 3px;
+      background: linear-gradient(135deg, #1976D2 0%, #1565C0 100%);
+      box-shadow: 0 0 15px rgba(33, 150, 243, 0.6);
+      animation: pulse 0.5s ease-in-out;
+    }
+    @keyframes pulse {
+      0%, 100% { transform: scale(1); }
+      50% { transform: scale(1.05); }
+    }
+    .scene-btn .icon {
+      display: block;
+      font-size: 1.8rem;
+      margin-bottom: 4px;
+      line-height: 1;
+    }
+    .scene-btn .name {
+      display: block;
+      font-size: 0.75rem;
+      font-weight: 500;
+      text-transform: uppercase;
+      letter-spacing: 0.3px;
+    }
+
+    /* Responsive styles for scenes */
+    @media (max-width: 400px) {
+      .scene-buttons {
+        grid-template-columns: repeat(2, 1fr);
+      }
+      .scene-btn {
+        padding: 10px 6px;
+      }
+      .scene-btn .icon {
+        font-size: 1.5rem;
+      }
+    }
+  </style>
+</head>
+
+<body>
+  <!-- Top bar: device selection + mini color preview -->
+  <div class="top-bar" id="topBar"></div>
+
+  <div class="container">
+    <h1 id="deviceTitle">Ovládání Světla</h1>
+
+    <!-- Row 1: State, Switch, Color -->
+    <div class="row">
+      <span id="deviceState">Stav: </span>
+      <label class="switch">
+        <input type="checkbox" id="powerSwitch" />
+        <span class="slider"></span>
+      </label>
+      <span id="deviceColor">Barva: Neznámá</span>
+    </div>
+
+    <!-- Row 2: Brightness with slider -->
+    <div class="row control-section" id="brightnessSection" style="display:none;">
+      <span id="brightnessLabel">Jas: <span id="brightnessValue">128</span></span>
+      <input type="range" id="brightnessSlider" min="0" max="254" value="128" step="10">
+    </div>
+
+    <!-- Row 3: Color temperature slider -->
+    <div class="row control-section" id="colorTempSection" style="display:none;">
+      <span id="colorTempLabel">Teplota: <span id="colorTempValue">350</span>K</span>
+      <input type="range" id="colorTempSlider" min="150" max="500" value="350" step="10" class="color-temp-slider">
+    </div>
+
+    <!-- Scenes -->
+    <div class="scene-section control-section" id="sceneSection" style="display:none;">
+      <h3>Rychlé Scény</h3>
+      <div class="scene-buttons" id="sceneButtons"></div>
+    </div>
+
+    <!-- Color palette -->
+    <div class="color-palette-section control-section" id="colorSection" style="display:none;">
+      <h3>Barvy</h3>
+      <div class="color-palette" id="colorPalette"></div>
+    </div>
+
+    <!-- Loading indicator -->
+    <div id="loadingIndicator" class="loading-indicator">
+      <span>Načítání možností světla...</span>
+    </div>
+
+    <p id="status" style="text-align:center;">Stav: Nepřipojeno</p>
+  </div>
+
+  <script>
+    (function() {
+      'use strict';
+
+      /*********************************************************
+       * 1) CONFIG VALIDATION
+       *********************************************************/
+      if (typeof MQTT_CONFIG === 'undefined') {
+        document.body.innerHTML = '<div style="color:red;padding:20px;text-align:center;">' +
+          '<h2>Chyba konfigurace</h2>' +
+          '<p>Soubor config.js nebyl nalezen nebo je neplatný.</p>' +
+          '<p>Zkopírujte config.example.js na config.js a vyplňte údaje.</p></div>';
+        throw new Error('MQTT_CONFIG is not defined. Please create config.js from config.example.js');
+      }
+
+      const requiredConfigKeys = ['url', 'username', 'password', 'devices', 'defaultDevice', 'scenes'];
+      for (const key of requiredConfigKeys) {
+        if (!(key in MQTT_CONFIG)) {
+          console.error(`Missing required config key: ${key}`);
+          throw new Error(`MQTT_CONFIG.${key} is required`);
+        }
+      }
+
+      /*********************************************************
+       * 2) CONSTANTS
+       *********************************************************/
+      // Time constants (in milliseconds)
+      const MQTT_STATE_REQUEST_DELAY_MS = 500;   // Wait for MQTT connection to stabilize
+      const MQTT_RECONNECT_DELAY_MS = 5000;      // Delay before reconnection attempt
+      const NOTIFICATION_DISPLAY_MS = 3000;      // Notification display duration
+      const LONG_PRESS_DURATION_MS = 1000;       // Long press duration for saving scene
+      const BRIGHTNESS_THROTTLE_MS = 100;        // Throttle brightness slider updates
+
+      // Scene definitions from config
+      const QUICK_SCENES = MQTT_CONFIG.scenes;
+
+      // Color palette definition (24 colors, names kept in Czech for UI)
+      const COLOR_PALETTE = [
+        // Row 1 - Bright colors (12)
+        { name: "Červená", hex: "#FF0000" },
+        { name: "Oranžová", hex: "#FF8000" },
+        { name: "Žlutá", hex: "#FFFF00" },
+        { name: "Limetka", hex: "#80FF00" },
+        { name: "Zelená", hex: "#00FF00" },
+        { name: "Tyrkys", hex: "#00FF80" },
+        { name: "Cyan", hex: "#00FFFF" },
+        { name: "Azurová", hex: "#0080FF" },
+        { name: "Modrá", hex: "#0000FF" },
+        { name: "Fialová", hex: "#8000FF" },
+        { name: "Magenta", hex: "#FF00FF" },
+        { name: "Růžová", hex: "#FF0080" },
+        // Row 2 - Pastel colors (12)
+        { name: "Lososová", hex: "#FFB3BA" },
+        { name: "Broskvová", hex: "#FFDFBA" },
+        { name: "Světle žlutá", hex: "#FFFFBA" },
+        { name: "Mátová", hex: "#BAFFC9" },
+        { name: "Světle zelená", hex: "#BAE1FF" },
+        { name: "Ledová", hex: "#C9E4FF" },
+        { name: "Levandule", hex: "#E0BBE4" },
+        { name: "Světle fialová", hex: "#D5AAFF" },
+        { name: "Pastelová růžová", hex: "#FFB3E6" },
+        { name: "Korálová", hex: "#FF9999" },
+        { name: "Meruňková", hex: "#FFCC99" },
+        { name: "Vanilková", hex: "#FFFF99" }
+      ];
+
+      /*********************************************************
+       * 3) COLOR CONVERSION FUNCTIONS
+       * (Defined early so they can be used by other sections)
+       *********************************************************/
+      function xyToRgb(x, y) {
+        if (y === 0) y = 0.0001; // Prevent division by zero
+
+        // Calculate XYZ without brightness
+        const Y = 1.0; // Maximum luminance, brightness is set separately
+        const X = (x * Y) / y;
+        const Z = ((1.0 - x - y) * Y) / y;
+
+        // Convert XYZ to linear RGB using standard sRGB conversion matrix
+        let r = X *  3.2406 + Y * -1.5372 + Z * -0.4986;
+        let g = X * -0.9689 + Y *  1.8758 + Z *  0.0415;
+        let b = X *  0.0557 + Y * -0.2040 + Z *  1.0570;
+
+        // Apply gamma correction
+        r = (r <= 0.0031308) ? 12.92 * r : (1.055 * Math.pow(r, 1 / 2.4) - 0.055);
+        g = (g <= 0.0031308) ? 12.92 * g : (1.055 * Math.pow(g, 1 / 2.4) - 0.055);
+        b = (b <= 0.0031308) ? 12.92 * b : (1.055 * Math.pow(b, 1 / 2.4) - 0.055);
+
+        // Clamp the values to [0,1] and convert to [0,255]
+        r = Math.round(Math.max(0, Math.min(1, r)) * 255);
+        g = Math.round(Math.max(0, Math.min(1, g)) * 255);
+        b = Math.round(Math.max(0, Math.min(1, b)) * 255);
+
+        return { r, g, b };
+      }
+
+      function rgbToHex(r, g, b) {
+        return "#" +
+          r.toString(16).padStart(2, "0") +
+          g.toString(16).padStart(2, "0") +
+          b.toString(16).padStart(2, "0");
+      }
+
+      function xyToHex(x, y) {
+        const { r, g, b } = xyToRgb(x, y);
+        return rgbToHex(r, g, b);
+      }
+
+      function hexToRgb(hex) {
+        hex = hex.replace(/^#/, '');
+        if (hex.length === 3) {
+          hex = hex.split('').map(char => char + char).join('');
+        }
+        if (hex.length !== 6) {
+          throw new Error("Invalid hex color format");
+        }
+        const bigint = parseInt(hex, 16);
+        return {
+          r: (bigint >> 16) & 255,
+          g: (bigint >> 8) & 255,
+          b: bigint & 255
+        };
+      }
+
+      function colorDistance(rgb1, rgb2) {
+        const deltaR = rgb1.r - rgb2.r;
+        const deltaG = rgb1.g - rgb2.g;
+        const deltaB = rgb1.b - rgb2.b;
+        return Math.sqrt(deltaR * deltaR + deltaG * deltaG + deltaB * deltaB);
+      }
+
+      function calculateHexColorDifference(hex1, hex2) {
+        try {
+          return colorDistance(hexToRgb(hex1), hexToRgb(hex2));
+        } catch (error) {
+          console.error(`Error calculating color difference: ${error.message}`);
+          return null;
+        }
+      }
+
+      /*********************************************************
+       * 4) HELPER FUNCTIONS
+       *********************************************************/
+      /**
+       * Shows a notification to the user
+       * @param {string} message - Message to display
+       * @param {string} type - Notification type: 'info', 'success', 'error'
+       */
+      function showNotification(message, type = 'info') {
+        const notification = document.createElement('div');
+        notification.className = `notification notification-${type}`;
+        notification.textContent = message;
+        document.body.appendChild(notification);
+
+        setTimeout(() => {
+          notification.classList.add('fade-out');
+          setTimeout(() => notification.remove(), 300);
+        }, NOTIFICATION_DISPLAY_MS);
+      }
+
+      /**
+       * Creates a throttled version of a function
+       * @param {Function} func - Function to throttle
+       * @param {number} delay - Minimum delay between calls in ms
+       * @returns {Function} Throttled function
+       */
+      function throttle(func, delay) {
+        let lastCall = 0;
+        let timeoutId = null;
+        return function(...args) {
+          const now = Date.now();
+          const remaining = delay - (now - lastCall);
+
+          if (remaining <= 0) {
+            if (timeoutId) {
+              clearTimeout(timeoutId);
+              timeoutId = null;
+            }
+            lastCall = now;
+            func.apply(this, args);
+          } else if (!timeoutId) {
+            timeoutId = setTimeout(() => {
+              lastCall = Date.now();
+              timeoutId = null;
+              func.apply(this, args);
+            }, remaining);
+          }
+        };
+      }
+
+      /*********************************************************
+       * 5) DEVICE AND URL PARAMETER
+       *********************************************************/
+      const DEVICES = MQTT_CONFIG.devices;
+      const urlParams = new URLSearchParams(window.location.search);
+      const deviceParam = urlParams.get("device");
+      const DEVICE_NAME = DEVICES.includes(deviceParam) ? deviceParam : MQTT_CONFIG.defaultDevice;
+
+      // Display name (strip common suffixes for cleaner UI)
+      function getDisplayName(deviceName) {
+        return deviceName.replace(/_Led$/, '');
+      }
+
+      document.title = `${getDisplayName(DEVICE_NAME)} Světlo`;
+      document.getElementById("deviceTitle").textContent = `${getDisplayName(DEVICE_NAME)} Světlo`;
+
+      // MQTT topics (use full device name from config)
+      const MQTT_TOPIC_STATE = `zigbee2mqtt/${DEVICE_NAME}`;
+      const MQTT_TOPIC_SET   = `zigbee2mqtt/${DEVICE_NAME}/set`;
+      const MQTT_TOPIC_BRIDGE_DEVICES = "zigbee2mqtt/bridge/devices";
+      const ALL_STATE_TOPICS = DEVICES.map(dev => `zigbee2mqtt/${dev}`);
+
+      let lastHexColor;  // Store sent color for conversion verification
+
+      /*********************************************************
+       * 6) MQTT CONNECTION WITH RECONNECTION
+       *********************************************************/
+      const client = mqtt.connect(MQTT_CONFIG.url, {
+        username: MQTT_CONFIG.username,
+        password: MQTT_CONFIG.password,
+        reconnectPeriod: MQTT_RECONNECT_DELAY_MS
+      });
+
+      function subscribeToTopics() {
+        // Subscribe to all device states (for top bar)
+        ALL_STATE_TOPICS.forEach(topic => {
+          client.subscribe(topic, err => {
+            if (err) console.error("Error subscribing to topic:", err);
+          });
+        });
+
+        // Subscribe to bridge/devices for device capability info
+        client.subscribe(MQTT_TOPIC_BRIDGE_DEVICES, err => {
+          if (err) console.error("Error subscribing to bridge/devices:", err);
+        });
+
+        // After a short pause, request state from all devices
+        setTimeout(() => {
+          ALL_STATE_TOPICS.forEach(topic => {
+            client.publish(`${topic}/get`, '{"state":"","color":"","brightness":""}', (err) => {
+              if (err) console.error("Error requesting state:", err);
+            });
+          });
+        }, MQTT_STATE_REQUEST_DELAY_MS);
+      }
+
+      client.on("connect", () => {
+        console.log("MQTT connected");
+        subscribeToTopics();
+
+        document.getElementById("status").textContent = "Stav: Připojeno k MQTT brokeru";
+        document.getElementById("status").style.color = "lightgreen";
+        showNotification("Připojeno k MQTT", "success");
+      });
+
+      client.on("reconnect", () => {
+        console.log("MQTT reconnecting...");
+        document.getElementById("status").textContent = "Stav: Připojování...";
+        document.getElementById("status").style.color = "orange";
+      });
+
+      client.on("close", () => {
+        console.log("MQTT connection closed");
+        document.getElementById("status").textContent = "Stav: Odpojeno";
+        document.getElementById("status").style.color = "red";
+      });
+
+      client.on("error", (err) => {
+        console.error("MQTT error:", err);
+        document.getElementById("status").textContent = "Chyba MQTT: " + err.message;
+        document.getElementById("status").style.color = "red";
+        showNotification("Chyba MQTT připojení", "error");
+      });
+
+      /*********************************************************
+       * 7) TOP BAR DEVICE LINKS AND COLOR SQUARES
+       *********************************************************/
+      const topBarEl = document.getElementById("topBar");
+      const deviceColors = {};
+
+      DEVICES.forEach(devName => {
+        const link = document.createElement("a");
+        link.href = `?device=${devName}`;
+        link.className = "device-link";
+
+        // Highlight current device
+        if (devName === DEVICE_NAME) {
+          link.classList.add("active");
+        }
+
+        // Use display name for UI
+        const textNode = document.createTextNode(getDisplayName(devName));
+
+        const colorPreview = document.createElement("span");
+        colorPreview.className = "color-preview";
+        colorPreview.id = `preview-${devName}`;
+        colorPreview.style.backgroundColor = "#000000";
+        colorPreview.title = "#000000";
+
+        link.appendChild(textNode);
+        link.appendChild(colorPreview);
+        topBarEl.appendChild(link);
+      });
+
+      /*********************************************************
+       * 8) MQTT MESSAGE HANDLER
+       *********************************************************/
+      client.on("message", (topic, message) => {
+        // Handle bridge/devices topic for device capabilities
+        if (topic === MQTT_TOPIC_BRIDGE_DEVICES) {
+          try {
+            const devices = JSON.parse(message.toString());
+            const deviceInfo = devices.find(d => d.friendly_name === DEVICE_NAME);
+            if (deviceInfo && deviceInfo.definition && deviceInfo.definition.exposes) {
+              parseDeviceCapabilities(deviceInfo.definition.exposes);
+            }
+          } catch (e) {
+            console.error("Error parsing bridge/devices:", e);
+          }
+          return;
+        }
+
+        // Extract device name from topic "zigbee2mqtt/{deviceName}"
+        const match = topic.match(/^zigbee2mqtt\/(.+)$/);
+        if (!match) return;
+
+        const devName = match[1];
+        // Only process if it's one of our devices
+        if (!DEVICES.includes(devName)) return;
+
+        try {
+          const msg = JSON.parse(message.toString());
+          let hexColor = "#000000";
+
+          if (msg.state === "ON" && msg.color && msg.color.x !== undefined && msg.color.y !== undefined) {
+            hexColor = xyToHex(msg.color.x, msg.color.y);
+          }
+
+          deviceColors[devName] = hexColor;
+          const previewEl = document.getElementById(`preview-${devName}`);
+          if (previewEl) {
+            previewEl.style.backgroundColor = hexColor;
+            previewEl.title = hexColor;
+          }
+
+          // If this is a message for our DEVICE_NAME, process in detail
+          if (topic === MQTT_TOPIC_STATE) {
+            handleDeviceStateMessage(msg);
+          }
+        } catch (e) {
+          console.error("Error parsing JSON:", e);
+        }
+      });
+
+      /*********************************************************
+       * 9) DOM ELEMENT REFERENCES
+       *********************************************************/
+      const statusEl              = document.getElementById("status");
+      const deviceColorEl         = document.getElementById("deviceColor");
+      const powerSwitch           = document.getElementById("powerSwitch");
+      const brightnessSlider      = document.getElementById("brightnessSlider");
+      const brightnessValueEl     = document.getElementById("brightnessValue");
+      const colorTempSlider       = document.getElementById("colorTempSlider");
+      const colorTempValueEl      = document.getElementById("colorTempValue");
+      const colorPaletteContainer = document.getElementById("colorPalette");
+      const sceneButtonsContainer = document.getElementById("sceneButtons");
+
+      // Control sections
+      const brightnessSection     = document.getElementById("brightnessSection");
+      const colorTempSection      = document.getElementById("colorTempSection");
+      const colorSection          = document.getElementById("colorSection");
+      const sceneSection          = document.getElementById("sceneSection");
+      const loadingIndicator      = document.getElementById("loadingIndicator");
+
+      /*********************************************************
+       * 10) DEVICE CAPABILITIES
+       *********************************************************/
+      // Track detected capabilities for current device
+      const deviceCapabilities = {
+        brightness: false,
+        color_temp: false,
+        color_temp_min: 150,
+        color_temp_max: 500,
+        color: false,
+        scenes: false,
+        detected: false
+      };
+
+      /**
+       * Converts color temperature in mireds to approximate Kelvin
+       */
+      function miredsToKelvin(mireds) {
+        return Math.round(1000000 / mireds);
+      }
+
+      /**
+       * Converts Kelvin to mireds
+       */
+      function kelvinToMireds(kelvin) {
+        return Math.round(1000000 / kelvin);
+      }
+
+      /**
+       * Parses device capabilities from bridge/devices exposes data
+       * Extracts color_temp min/max and updates slider range
+       */
+      function parseDeviceCapabilities(exposes) {
+        // Recursively search for color_temp feature in exposes
+        function findColorTemp(items) {
+          for (const item of items) {
+            // Check features array (for light type or nested features)
+            if (item.features) {
+              for (const feature of item.features) {
+                // Match by name or property
+                if ((feature.name === "color_temp" || feature.property === "color_temp")
+                    && feature.value_min !== undefined && feature.value_max !== undefined) {
+                  return { min: feature.value_min, max: feature.value_max };
+                }
+              }
+              // Recurse into nested features
+              const result = findColorTemp(item.features);
+              if (result) return result;
+            }
+            // Also check direct properties on item
+            if ((item.name === "color_temp" || item.property === "color_temp")
+                && item.value_min !== undefined && item.value_max !== undefined) {
+              return { min: item.value_min, max: item.value_max };
+            }
+          }
+          return null;
+        }
+
+        const colorTempRange = findColorTemp(exposes);
+        if (colorTempRange) {
+          deviceCapabilities.color_temp_min = colorTempRange.min;
+          deviceCapabilities.color_temp_max = colorTempRange.max;
+          // Update slider range
+          colorTempSlider.min = colorTempRange.min;
+          colorTempSlider.max = colorTempRange.max;
+          console.log(`Color temp range updated: ${colorTempRange.min}-${colorTempRange.max} mireds`);
+        } else {
+          console.log("No color_temp range found in exposes");
+        }
+      }
+
+      /**
+       * Detects device capabilities from state message and updates UI
+       */
+      function detectCapabilities(msg) {
+        // Check for brightness support
+        if ('brightness' in msg) {
+          deviceCapabilities.brightness = true;
+        }
+
+        // Check for color temperature support
+        if ('color_temp' in msg) {
+          deviceCapabilities.color_temp = true;
+        }
+
+        // Check for color support (xy or hs)
+        if (msg.color && (('x' in msg.color && 'y' in msg.color) || ('hue' in msg.color))) {
+          deviceCapabilities.color = true;
+        }
+
+        // Scenes are typically supported if device has color or brightness
+        // We'll enable them for dimmable lights
+        if (deviceCapabilities.brightness || deviceCapabilities.color) {
+          deviceCapabilities.scenes = true;
+        }
+
+        deviceCapabilities.detected = true;
+        updateUIForCapabilities();
+      }
+
+      /**
+       * Shows/hides UI sections based on detected capabilities
+       */
+      function updateUIForCapabilities() {
+        // Hide loading indicator
+        loadingIndicator.classList.add('hidden');
+
+        // Brightness control
+        if (deviceCapabilities.brightness) {
+          brightnessSection.style.display = 'flex';
+        } else {
+          brightnessSection.style.display = 'none';
+        }
+
+        // Color temperature control (only show if no RGB color capability)
+        if (deviceCapabilities.color_temp && !deviceCapabilities.color) {
+          colorTempSection.style.display = 'flex';
+        } else {
+          colorTempSection.style.display = 'none';
+        }
+
+        // Color control (palette)
+        if (deviceCapabilities.color) {
+          colorSection.style.display = 'block';
+        } else {
+          colorSection.style.display = 'none';
+        }
+
+        // Scenes (show for dimmable/color lights)
+        if (deviceCapabilities.scenes) {
+          sceneSection.style.display = 'block';
+        } else {
+          sceneSection.style.display = 'none';
+        }
+
+        // Update color preview visibility
+        if (!deviceCapabilities.color) {
+          deviceColorEl.style.display = 'none';
+        } else {
+          deviceColorEl.style.display = 'inline';
+        }
+
+        console.log('Device capabilities:', deviceCapabilities);
+      }
+
+      /*********************************************************
+       * 11) DEVICE STATE HANDLER
+       *********************************************************/
+      function handleDeviceStateMessage(msg) {
+        // Detect capabilities on first message
+        if (!deviceCapabilities.detected) {
+          detectCapabilities(msg);
+        }
+
+        // ON/OFF (always supported)
+        if (msg.state) {
+          powerSwitch.checked = (msg.state === "ON");
+        }
+
+        // Brightness
+        if (typeof msg.brightness !== "undefined" && deviceCapabilities.brightness) {
+          brightnessSlider.value = msg.brightness;
+          brightnessValueEl.textContent = msg.brightness;
+        }
+
+        // Color temperature
+        if (typeof msg.color_temp !== "undefined" && deviceCapabilities.color_temp) {
+          colorTempSlider.value = msg.color_temp;
+          colorTempValueEl.textContent = miredsToKelvin(msg.color_temp);
+        }
+
+        // Color (display preview)
+        if (deviceCapabilities.color && msg.color && msg.color.x !== undefined && msg.color.y !== undefined) {
+          const hexPreview = xyToHex(msg.color.x, msg.color.y);
+          deviceColorEl.innerHTML = `Barva:
+            <span class="color-preview-large" style="background-color: ${hexPreview};"></span>`;
+          deviceColorEl.title = `#${hexPreview}`;
+
+          console.log(`Received: color x=${msg.color.x}, y=${msg.color.y}, hex=${hexPreview}; brightness ${msg.brightness ?? 254}; state ${msg.state}`);
+          if (lastHexColor) {
+            const colorDiff = calculateHexColorDifference(lastHexColor, hexPreview);
+            console.log(`Color difference: ${colorDiff}`);
+          }
+        } else if (deviceCapabilities.color) {
+          deviceColorEl.textContent = "Barva: Neznámá";
+        }
+      }
+
+      /*********************************************************
+       * 11) DEVICE CONTROLS (POWER, BRIGHTNESS, COLOR TEMP, COLOR)
+       *********************************************************/
+      powerSwitch.addEventListener("change", () => {
+        const payload = { state: powerSwitch.checked ? "ON" : "OFF" };
+        client.publish(MQTT_TOPIC_SET, JSON.stringify(payload), (err) => {
+          if (err) {
+            console.error("Error toggling power:", err);
+            showNotification("Chyba při přepínání napájení", "error");
+          }
+        });
+      });
+
+      // Throttled brightness update
+      const sendBrightness = throttle((value) => {
+        const payload = {
+          state: "ON",
+          brightness: parseInt(value, 10)
+        };
+        client.publish(MQTT_TOPIC_SET, JSON.stringify(payload), (err) => {
+          if (err) {
+            console.error("Error changing brightness:", err);
+            showNotification("Chyba při změně jasu", "error");
+          }
+        });
+      }, BRIGHTNESS_THROTTLE_MS);
+
+      brightnessSlider.addEventListener("input", () => {
+        brightnessValueEl.textContent = brightnessSlider.value;
+        sendBrightness(brightnessSlider.value);
+      });
+
+      // Throttled color temperature update
+      const sendColorTemp = throttle((value) => {
+        const payload = {
+          state: "ON",
+          color_temp: parseInt(value, 10)
+        };
+        client.publish(MQTT_TOPIC_SET, JSON.stringify(payload), (err) => {
+          if (err) {
+            console.error("Error changing color temperature:", err);
+            showNotification("Chyba při změně teploty", "error");
+          }
+        });
+      }, BRIGHTNESS_THROTTLE_MS);
+
+      colorTempSlider.addEventListener("input", () => {
+        colorTempValueEl.textContent = miredsToKelvin(parseInt(colorTempSlider.value, 10));
+        sendColorTemp(colorTempSlider.value);
+      });
+
+      /**
+       * Sends color to Zigbee2MQTT
+       */
+      function sendColorFromHex(hexColor) {
+        hexColor = hexColor.replace(/^#/, "");
+        const bri = parseInt(brightnessSlider.value, 10) || 254;
+
+        const payload = {
+          state: "ON",
+          brightness: bri,
+          color: { hex: hexColor }
+        };
+
+        client.publish(MQTT_TOPIC_SET, JSON.stringify(payload), (err) => {
+          if (err) {
+            console.error("Error sending color:", err);
+            showNotification("Chyba při změně barvy", "error");
+          }
+        });
+
+        console.log(`Sent: color hex=#${hexColor}; brightness ${bri}; state ON`);
+        lastHexColor = hexColor;
+      }
+
+      /*********************************************************
+       * 12) COLOR PALETTE
+       *********************************************************/
+      function renderColorPalette() {
+        colorPaletteContainer.innerHTML = "";
+        COLOR_PALETTE.forEach((color) => {
+          const swatch = document.createElement("div");
+          swatch.className = "color-swatch";
+          swatch.style.backgroundColor = color.hex;
+          swatch.title = color.name;
+
+          swatch.addEventListener("click", () => {
+            sendColorFromHex(color.hex);
+            showNotification(`Barva: ${color.name}`, "info");
+          });
+
+          colorPaletteContainer.appendChild(swatch);
+        });
+      }
+      renderColorPalette();
+
+      /*********************************************************
+       * 13) SCENES - QUICK SWITCHING
+       *********************************************************/
+      function recallScene(sceneId, sceneName) {
+        const payload = { scene_recall: sceneId };
+        client.publish(MQTT_TOPIC_SET, JSON.stringify(payload), (err) => {
+          if (err) {
+            console.error("Error recalling scene:", err);
+            showNotification(`Chyba při vyvolání scény ${sceneName}`, "error");
+          } else {
+            console.log(`Scene recalled: ID=${sceneId}, name=${sceneName}`);
+            showNotification(`Scéna: ${sceneName}`, "success");
+          }
+        });
+      }
+
+      function storeScene(sceneId, sceneName) {
+        const payload = {
+          scene_store: { ID: sceneId, name: sceneName }
+        };
+        client.publish(MQTT_TOPIC_SET, JSON.stringify(payload), (err) => {
+          if (err) {
+            console.error("Error storing scene:", err);
+            showNotification(`Chyba při ukládání scény ${sceneName}`, "error");
+          } else {
+            console.log(`Scene stored: ID=${sceneId}, name=${sceneName}`);
+            showNotification(`Scéna "${sceneName}" uložena`, "success");
+          }
+        });
+      }
+
+      function renderScenes() {
+        sceneButtonsContainer.innerHTML = "";
+        QUICK_SCENES.forEach((scene) => {
+          const btn = document.createElement("div");
+          btn.className = "scene-btn";
+          btn.setAttribute("data-scene-id", scene.id);
+          btn.title = `${scene.name} (podržte pro uložení)`;
+
+          const icon = document.createElement("span");
+          icon.className = "icon";
+          icon.textContent = scene.icon;
+
+          const name = document.createElement("span");
+          name.className = "name";
+          name.textContent = scene.name;
+
+          btn.appendChild(icon);
+          btn.appendChild(name);
+
+          let pressTimer;
+          let longPressTriggered = false;
+
+          // Helper to clear press state
+          function clearPressState() {
+            clearTimeout(pressTimer);
+            btn.classList.remove("storing");
+          }
+
+          // Click - recall scene (only if not long-pressed)
+          btn.addEventListener("click", (e) => {
+            if (longPressTriggered) {
+              e.preventDefault();
+              e.stopPropagation();
+              longPressTriggered = false;
+              return;
+            }
+            recallScene(scene.id, scene.name);
+          });
+
+          // Mouse events for long press
+          btn.addEventListener("mousedown", (e) => {
+            e.preventDefault();
+            longPressTriggered = false;
+            pressTimer = setTimeout(() => {
+              longPressTriggered = true;
+              storeScene(scene.id, scene.name);
+              btn.classList.remove("storing");
+            }, LONG_PRESS_DURATION_MS);
+            btn.classList.add("storing");
+          });
+
+          btn.addEventListener("mouseup", clearPressState);
+          btn.addEventListener("mouseleave", clearPressState);
+
+          // Touch events for long press
+          btn.addEventListener("touchstart", (e) => {
+            e.preventDefault();
+            longPressTriggered = false;
+            pressTimer = setTimeout(() => {
+              longPressTriggered = true;
+              storeScene(scene.id, scene.name);
+              btn.classList.remove("storing");
+            }, LONG_PRESS_DURATION_MS);
+            btn.classList.add("storing");
+          });
+
+          btn.addEventListener("touchend", (e) => {
+            clearPressState();
+            // Trigger click manually for touch if not long-pressed
+            if (!longPressTriggered) {
+              recallScene(scene.id, scene.name);
+            }
+            longPressTriggered = false;
+          });
+
+          btn.addEventListener("touchcancel", clearPressState);
+
+          sceneButtonsContainer.appendChild(btn);
+        });
+      }
+      renderScenes();
+
+    })(); // End of IIFE
+  </script>
+</body>
+</html>
